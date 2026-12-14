@@ -18,6 +18,13 @@
 # which runs it through its own `pull_request` trigger in every targeted
 # repository, with no caller file. Bots (Dependabot) are skipped.
 #
+# Limit of the ruleset route: GitHub runs a required workflow only on
+# `opened`, `synchronize` and `reopened`, whatever `types` says. Editing a
+# title or a description does not re-run it, so the result stays the one of
+# the last push. After such an edit, re-run the check (Checks, "Re-run
+# jobs") or push. A repository that wants edits checked by themselves keeps
+# the caller file above, whose `edited` trigger is honoured.
+#
 # Branch names: `type/description`, the same types as the title, the rest in
 # letters, digits, `.`, `_`, `-` and `/` (e.g. `feat/pad-minimap`,
 # `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. It reads only the event payload: no checkout, no secret, no token.
@@ -83,4 +90,7 @@ jobs:
               fail=1
             fi
           done
+          if [ "$fail" -ne 0 ]; then
+            echo "::notice::After fixing the title or the description, re-run this check (Re-run jobs) or push: an edit alone may not re-run it."
+          fi
           exit $fail
