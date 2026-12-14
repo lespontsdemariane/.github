@@ -13,8 +13,21 @@
 #     pr-check:
 #       uses: lespontsdemariane/.github/.github/workflows/pr-check.yml@<sha>
 #
-# The required check is then named `pr-check / pr-check`. Bots (Dependabot) are
-# skipped. It reads only the event payload: no checkout, no secret, no token.
+# The required check is then named `pr-check / pr-check`. The organization's
+# ruleset can also require this file directly ("Require workflows to pass"),
+# which runs it through its own `pull_request` trigger in every targeted
+# repository, with no caller file. Bots (Dependabot) are skipped.
+#
+# Limit of the ruleset route: GitHub runs a required workflow only on
+# `opened`, `synchronize` and `reopened`, whatever `types` says. Editing a
+# title or a description does not re-run it, so the result stays the one of
+# the last push. After such an edit, re-run the check (Checks, "Re-run
+# jobs") or push. A repository that wants edits checked by themselves keeps
+# the caller file above, whose `edited` trigger is honoured.
+#
+# Branch names: `type/description`, the same types as the title, the rest in
+# letters, digits, `.`, `_`, `-` and `/` (e.g. `feat/pad-minimap`,
+# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. It reads only the event payload: no checkout, no secret, no token.
 # The title and body are written by the PR's author, so they reach the script
 # through env and are never expanded inside `run:`.
 
@@ -22,6 +35,8 @@ name: pr-check
 
 on:
   workflow_call:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 permissions: {}
 
@@ -35,12 +50,18 @@ jobs:
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
         shell: bash
         run: |
           fail=0
           types='feat|fix|ci|docs|chore|refactor|test|perf|build|style|revert'
           if ! grep -qE "^(${types})(\([a-z0-9._/-]+\))?!?: \S" <<<"$TITLE"; then
             echo "::error::Title must follow Conventional Commits: 'type(scope): summary' (types: ${types//|/, })."
+            fail=1
+          fi
+          # `revert-<n>-...` is the branch GitHub's Revert button creates.
+          if ! grep -qE "^((${types})/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*|revert-[0-9]+-.+)$" <<<"$BRANCH"; then
+            echo "::error::Branch must be named 'type/description' (e.g. feat/pad-minimap, fix/LOS-1234-caret); got '${BRANCH}'."
             fail=1
           fi
           # Carriage returns (bodies typed in the web form) and HTML comments,
@@ -69,4 +90,7 @@ jobs:
               fail=1
             fi
           done
+          if [ "$fail" -ne 0 ]; then
+            echo "::notice::After fixing the title or the description, re-run this check (Re-run jobs) or push: an edit alone may not re-run it."
+          fi
           exit $fail
