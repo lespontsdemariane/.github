@@ -1,0 +1,58 @@
+# Reusable check of a pull request's title and description, for every
+# repository of the organization. Call it pinned by SHA, never @main:
+#
+#   name: pr-check
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]
+#   permissions:
+#     pull-requests: read
+#   jobs:
+#     pr-check:
+#       uses: lespontsdemariane/.github/.github/workflows/pr-check.yml@<sha>
+#
+# It reads only the event payload: no checkout, no secret, no token use. The
+# title and body are written by the PR's author, so they reach the script
+# through env and are never expanded inside `run:`.
+name: pr-check
+
+on:
+  workflow_call:
+
+permissions:
+  pull-requests: read
+
+jobs:
+  pr-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Title and required sections
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        shell: bash
+        run: |
+          fail=0
+          types='feat|fix|ci|docs|chore|refactor|test|perf|build|style|revert'
+          if ! grep -qE "^(${types})(\([a-z0-9._/-]+\))?!?: .+" <<<"$TITLE"; then
+            echo "::error::Title must follow Conventional Commits: 'type(scope): summary' (types: ${types//|/, })."
+            fail=1
+          fi
+          # A section counts when its heading is present and something other
+          # than comments, blanks, an empty list item or an unchecked box
+          # (`- [ ]`, the template's own prompts) follows it.
+          section() {
+            awk -v h="## $1" '
+              $0 == h { on = 1; next }
+              on && /^## / { exit }
+              on { print }
+            ' <<<"$BODY" | sed -e 's/<!--.*-->//g' | grep -vE '^\s*- \[ \]' | grep -vE '^\s*(-|[0-9]+\.)?\s*$' | grep -q .
+          }
+          for s in "Description" "How to test" "Verification"; do
+            if ! section "$s"; then
+              echo "::error::Section '## $s' is missing or empty."
+              fail=1
+            fi
+          done
+          exit $fail
