@@ -1,6 +1,6 @@
 <!--
 Title: Conventional Commits, in English: `type(scope): summary`
-  type: feat | fix | ci | docs | chore | refactor | test | perf
+  type: feat | fix | ci | docs | chore | refactor | test | perf | build | style | revert
   e.g. `fix(engine): keep the caret when a note is renamed`
 The title becomes the commit on main (squash merge).
 Every section below is required; write "None" rather than deleting one.

@@ -5,25 +5,29 @@
 #   on:
 #     pull_request:
 #       types: [opened, edited, synchronize, reopened]
-#   permissions:
-#     pull-requests: read
+#   permissions: {}
+#   concurrency:
+#     group: pr-check-${{ github.event.pull_request.number }}
+#     cancel-in-progress: true
 #   jobs:
 #     pr-check:
 #       uses: lespontsdemariane/.github/.github/workflows/pr-check.yml@<sha>
 #
-# It reads only the event payload: no checkout, no secret, no token use. The
-# title and body are written by the PR's author, so they reach the script
+# The required check is then named `pr-check / pr-check`. Bots (Dependabot) are
+# skipped. It reads only the event payload: no checkout, no secret, no token.
+# The title and body are written by the PR's author, so they reach the script
 # through env and are never expanded inside `run:`.
+
 name: pr-check
 
 on:
   workflow_call:
 
-permissions:
-  pull-requests: read
+permissions: {}
 
 jobs:
   pr-check:
+    if: github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,19 +39,29 @@ jobs:
         run: |
           fail=0
           types='feat|fix|ci|docs|chore|refactor|test|perf|build|style|revert'
-          if ! grep -qE "^(${types})(\([a-z0-9._/-]+\))?!?: .+" <<<"$TITLE"; then
+          if ! grep -qE "^(${types})(\([a-z0-9._/-]+\))?!?: \S" <<<"$TITLE"; then
             echo "::error::Title must follow Conventional Commits: 'type(scope): summary' (types: ${types//|/, })."
             fail=1
           fi
-          # A section counts when its heading is present and something other
-          # than comments, blanks, an empty list item or an unchecked box
-          # (`- [ ]`, the template's own prompts) follows it.
+          # Carriage returns (bodies typed in the web form) and HTML comments,
+          # on one line or several, are removed before reading.
+          clean=$(printf '%s' "$BODY" | tr -d '\r' | perl -0pe 's/<!--.*?-->//gs')
+          # A section counts when its heading is present and at least one line
+          # under it is real content: not blank, not an empty list item, and
+          # not one of the template's prompts (a list line, checked or not,
+          # that ends with ':' and holds nothing after it).
           section() {
             awk -v h="## $1" '
+              { sub(/[ \t]+$/, "") }
               $0 == h { on = 1; next }
-              on && /^## / { exit }
-              on { print }
-            ' <<<"$BODY" | sed -e 's/<!--.*-->//g' | grep -vE '^\s*- \[ \]' | grep -vE '^\s*(-|[0-9]+\.)?\s*$' | grep -q .
+              on && /^## / { on = 0 }
+              !on { next }
+              /^[ \t]*([-*+]|[0-9]+\.)?[ \t]*$/ { next }
+              /^[ \t]*([-*+]|[0-9]+\.)[ \t]+(\[[ xX]\][ \t]*)?$/ { next }
+              /^[ \t]*([-*+]|[0-9]+\.)[ \t]+.*:$/ { next }
+              { found = 1 }
+              END { exit !found }
+            ' <<<"$clean"
           }
           for s in "Description" "How to test" "Verification"; do
             if ! section "$s"; then
