@@ -55,8 +55,8 @@ jobs:
         run: |
           fail=0
           types='feat|fix|ci|docs|chore|refactor|test|perf|build|style|revert'
-          if ! grep -qE "^(${types})(\([a-z0-9._/-]+\))?!?: \S" <<<"$TITLE"; then
-            echo "::error::Title must follow Conventional Commits: 'type(scope): summary' (types: ${types//|/, })."
+          if ! grep -qE "^(${types})(\([A-Za-z0-9._/-]+\))?!?: \S" <<<"$TITLE"; then
+            echo "::error::Title must follow Conventional Commits: 'type(scope): summary', e.g. 'fix(LOS-2540): …' (types: ${types//|/, })."
             fail=1
           fi
           # `revert-<n>-...` is the branch GitHub's Revert button creates.

@@ -1,5 +1,5 @@
 <!--
-Title: Conventional Commits, in English: `type(scope): summary`
+Title: Conventional Commits, in English: `type(scope): summary`, the scope being the ticket when there is one (`fix(LOS-2540): a group send carries an explicit guard`)
   type: feat | fix | ci | docs | chore | refactor | test | perf | build | style | revert
   e.g. `fix(engine): keep the caret when a note is renamed`
 The title becomes the commit on main (squash merge).
