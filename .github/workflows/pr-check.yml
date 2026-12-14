@@ -20,7 +20,7 @@
 #
 # Branch names: `type/description`, the same types as the title, the rest in
 # letters, digits, `.`, `_`, `-` and `/` (e.g. `feat/pad-minimap`,
-# `fix/bibliotheque/LOS-1234-caret`). It reads only the event payload: no checkout, no secret, no token.
+# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. It reads only the event payload: no checkout, no secret, no token.
 # The title and body are written by the PR's author, so they reach the script
 # through env and are never expanded inside `run:`.
 
@@ -52,7 +52,8 @@ jobs:
             echo "::error::Title must follow Conventional Commits: 'type(scope): summary' (types: ${types//|/, })."
             fail=1
           fi
-          if ! grep -qE "^(${types})/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$" <<<"$BRANCH"; then
+          # `revert-<n>-...` is the branch GitHub's Revert button creates.
+          if ! grep -qE "^((${types})/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*|revert-[0-9]+-.+)$" <<<"$BRANCH"; then
             echo "::error::Branch must be named 'type/description' (e.g. feat/pad-minimap, fix/LOS-1234-caret); got '${BRANCH}'."
             fail=1
           fi
