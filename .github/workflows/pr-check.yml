@@ -98,14 +98,17 @@ jobs:
           fi
           exit $fail
 
-  # Secrets in the commits of this pull request only (base..head), never the
-  # whole history: older commits of some repositories hold known, revoked
-  # values. GitHub's secret scanning is paid on private repositories; this is
-  # the free replacement, run on every pull request of every repository the
+  # Secrets in the commits of this pull request only, never the whole
+  # history: older commits of some repositories hold known, revoked values.
+  # GitHub's secret scanning is paid on private repositories; this is the
+  # free replacement, run on every pull request of every repository the
   # ruleset targets. Findings are redacted in the log. A repository's own
-  # `.gitleaks.toml` and `.gitleaksignore`, at its root, are read.
+  # `.gitleaks.toml` and `.gitleaksignore` are read from the base commit,
+  # already reviewed, never from the pull request's head: a head copy with no
+  # rule would switch the check off. The default branch is excluded too, so a
+  # pull request retargeted from another branch is still scanned against it.
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -119,10 +122,27 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
         shell: bash
         run: |
           [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::no pull request base or head"; exit 1; }
-          docker run --rm -v "$PWD:/repo" \
+          [[ "$DEFAULT" =~ ^[A-Za-z0-9._/-]+$ ]] \
+            || { echo "::error::unexpected default branch name"; exit 1; }
+          git cat-file -e "$BASE^{commit}" && git cat-file -e "$HEAD^{commit}" \
+            || { echo "::error::base or head commit missing from the checkout"; exit 1; }
+          git rev-parse --verify --quiet "refs/remotes/origin/$DEFAULT" >/dev/null \
+            || { echo "::error::origin/$DEFAULT was not fetched"; exit 1; }
+          # Config and ignore list from the base commit, never from the head.
+          cfg="$RUNNER_TEMP/gitleaks"; mkdir -p "$cfg"
+          git show "$BASE:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null \
+            || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
+          git show "$BASE:.gitleaksignore" > "$cfg/gitleaksignore" 2>/dev/null \
+            || : > "$cfg/gitleaksignore"
+          rm -f .gitleaksignore .gitleaks.toml
+          docker run --rm -v "$PWD:/repo:ro" -v "$cfg:/cfg:ro" \
             ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
-            detect --source /repo --redact --no-banner --log-opts="$BASE..$HEAD"
+            detect --source /repo --config /cfg/gitleaks.toml \
+              --gitleaks-ignore-path /cfg/gitleaksignore \
+              --redact --no-banner \
+              --log-opts="$HEAD --not $BASE refs/remotes/origin/$DEFAULT"
