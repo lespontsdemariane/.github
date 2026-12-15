@@ -5,7 +5,8 @@
 #   on:
 #     pull_request:
 #       types: [opened, edited, synchronize, reopened]
-#   permissions: {}
+#   permissions:
+#     contents: read   # the secrets job checks out the code
 #   concurrency:
 #     group: pr-check-${{ github.event.pull_request.number }}
 #     cancel-in-progress: true
@@ -16,7 +17,8 @@
 # The required check is then named `pr-check / pr-check`. The organization's
 # ruleset can also require this file directly ("Require workflows to pass"),
 # which runs it through its own `pull_request` trigger in every targeted
-# repository, with no caller file. Bots (Dependabot) are skipped.
+# repository, with no caller file. Bots (Dependabot) are skipped by the
+# title check; the secrets job runs for every pull request.
 #
 # Limit of the ruleset route: GitHub runs a required workflow only on
 # `opened`, `synchronize` and `reopened`, whatever `types` says. Editing a
@@ -27,7 +29,8 @@
 #
 # Branch names: `type/description`, the same types as the title, the rest in
 # letters, digits, `.`, `_`, `-` and `/` (e.g. `feat/pad-minimap`,
-# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. It reads only the event payload: no checkout, no secret, no token.
+# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. The
+# title check reads only the event payload: no checkout, no secret, no token.
 # The title and body are written by the PR's author, so they reach the script
 # through env and are never expanded inside `run:`.
 
@@ -94,3 +97,32 @@ jobs:
             echo "::notice::After fixing the title or the description, re-run this check (Re-run jobs) or push: an edit alone may not re-run it."
           fi
           exit $fail
+
+  # Secrets in the commits of this pull request only (base..head), never the
+  # whole history: older commits of some repositories hold known, revoked
+  # values. GitHub's secret scanning is paid on private repositories; this is
+  # the free replacement, run on every pull request of every repository the
+  # ruleset targets. Findings are redacted in the log. A repository's own
+  # `.gitleaks.toml` and `.gitleaksignore`, at its root, are read.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks on the pull request's commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::no pull request base or head"; exit 1; }
+          docker run --rm -v "$PWD:/repo" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
+            detect --source /repo --redact --no-banner --log-opts="$BASE..$HEAD"
