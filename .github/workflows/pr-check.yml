@@ -5,7 +5,8 @@
 #   on:
 #     pull_request:
 #       types: [opened, edited, synchronize, reopened]
-#   permissions: {}
+#   permissions:
+#     contents: read   # the secrets job checks out the code
 #   concurrency:
 #     group: pr-check-${{ github.event.pull_request.number }}
 #     cancel-in-progress: true
@@ -16,7 +17,8 @@
 # The required check is then named `pr-check / pr-check`. The organization's
 # ruleset can also require this file directly ("Require workflows to pass"),
 # which runs it through its own `pull_request` trigger in every targeted
-# repository, with no caller file. Bots (Dependabot) are skipped.
+# repository, with no caller file. Bots (Dependabot) are skipped by the
+# title check; the secrets job runs for every pull request.
 #
 # Limit of the ruleset route: GitHub runs a required workflow only on
 # `opened`, `synchronize` and `reopened`, whatever `types` says. Editing a
@@ -27,7 +29,8 @@
 #
 # Branch names: `type/description`, the same types as the title, the rest in
 # letters, digits, `.`, `_`, `-` and `/` (e.g. `feat/pad-minimap`,
-# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. It reads only the event payload: no checkout, no secret, no token.
+# `fix/bibliotheque/LOS-1234-caret`), or GitHub's own `revert-<n>-...`. The
+# title check reads only the event payload: no checkout, no secret, no token.
 # The title and body are written by the PR's author, so they reach the script
 # through env and are never expanded inside `run:`.
 
@@ -94,3 +97,62 @@ jobs:
             echo "::notice::After fixing the title or the description, re-run this check (Re-run jobs) or push: an edit alone may not re-run it."
           fi
           exit $fail
+
+  # Secrets in the commits of this pull request only, never the whole
+  # history: older commits of some repositories hold known, revoked values.
+  # GitHub's secret scanning is paid on private repositories; this is the
+  # free replacement, run on every pull request of every repository the
+  # ruleset targets. Findings are redacted in the log. A repository's own
+  # `.gitleaks.toml` and `.gitleaksignore` are read from the base commit,
+  # already reviewed, never from the pull request's head: a head copy with no
+  # rule would switch the check off. The default branch is excluded too, so a
+  # pull request retargeted from another branch is still scanned against it.
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks on the pull request's commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::no pull request base or head"; exit 1; }
+          [[ "$DEFAULT" =~ ^[A-Za-z0-9._/-]+$ ]] \
+            || { echo "::error::unexpected default branch name"; exit 1; }
+          git cat-file -e "$BASE^{commit}" && git cat-file -e "$HEAD^{commit}" \
+            || { echo "::error::base or head commit missing from the checkout"; exit 1; }
+          git rev-parse --verify --quiet "refs/remotes/origin/$DEFAULT" >/dev/null \
+            || { echo "::error::origin/$DEFAULT was not fetched"; exit 1; }
+          # Config and ignore list from the base commit, never from the head.
+          cfg="$RUNNER_TEMP/gitleaks"; mkdir -p "$cfg"
+          git show "$BASE:.gitleaks.toml" > "$cfg/gitleaks.toml" 2>/dev/null \
+            || printf '[extend]\nuseDefault = true\n' > "$cfg/gitleaks.toml"
+          git show "$BASE:.gitleaksignore" > "$cfg/gitleaksignore" 2>/dev/null \
+            || : > "$cfg/gitleaksignore"
+          rm -rf .gitleaksignore .gitleaks.toml
+          # Force text diffs: info/attributes outranks every .gitattributes
+          # of the head, so `-diff` or `binary` cannot hide a file from the scan.
+          attr="$(git rev-parse --git-path info/attributes)"
+          mkdir -p "$(dirname "$attr")"; printf '* diff\n' > "$attr"
+          # --ignore-gitleaks-allow: an inline gitleaks:allow added by the PR
+          # does not silence a finding. --verbose with --redact: the commit,
+          # file and line show, the secret does not.
+          # --diff-merges=first-parent: a merge commit shows its diff, so a
+          # secret added while resolving a merge is scanned too.
+          docker run --rm -v "$PWD:/repo:ro" -v "$cfg:/cfg:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.24.3@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055 \
+            detect --source /repo --config /cfg/gitleaks.toml \
+              --gitleaks-ignore-path /cfg/gitleaksignore \
+              --ignore-gitleaks-allow --verbose \
+              --redact --no-banner \
+              --log-opts="--diff-merges=first-parent $HEAD --not $BASE refs/remotes/origin/$DEFAULT"
