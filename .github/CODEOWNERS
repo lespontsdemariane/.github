@@ -1,0 +1,5 @@
+# Who is asked to review a pull request. GitHub never asks the PR's author, so
+# each change goes to the other one. This repository is public and its
+# workflows hold the organization's required check and the project-sync App
+# key: a ruleset requires a code owner's approval on every change.
+*   @djomangan @dsramier

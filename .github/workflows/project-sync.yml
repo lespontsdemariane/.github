@@ -1,0 +1,76 @@
+# project-sync: keeps the organization's project board (number 1) in step
+# with the open pull requests and issues of every repository. Rules and
+# silence: .github/project-sync/sync.py.
+#
+# Security, since this repository is public:
+# - triggers: schedule and workflow_dispatch only, both on the default branch;
+#   never pull_request_target, so no outside pull request ever runs it;
+# - the App key (secret PROJECT_SYNC_APP_KEY) and App ID (variable
+#   PROJECT_SYNC_APP_ID) live in the environment project-sync, whose only
+#   deployment branch is main: a job on any other ref cannot read them;
+# - the App token expires within the hour; the App can write the
+#   organization's projects and only read issues, pull requests and metadata;
+# - the logs hold no content: sync.py prints nothing on success and a
+#   generic line on failure; the prune job deletes this workflow's runs older
+#   than a day.
+# Public repository: standard runners cost no Actions minutes.
+name: project-sync
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: project-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: project-sync
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/project-sync
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.PROJECT_SYNC_APP_ID }}
+          private-key: ${{ secrets.PROJECT_SYNC_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-organization-projects: write
+          permission-issues: read
+          permission-pull-requests: read
+      - name: sync
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ORG: ${{ github.repository_owner }}
+          PROJECT_NUMBER: "1"
+        run: python3 -I .github/project-sync/sync.py
+
+  prune:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: delete this workflow's runs older than a day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          cutoff="$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)"
+          gh api --paginate "repos/$REPO/actions/workflows/project-sync.yml/runs?per_page=100&created=%3C$cutoff" \
+            --jq '.workflow_runs[].id' 2>/dev/null |
+            while read -r id; do
+              gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null 2>&1 || true
+            done
