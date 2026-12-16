@@ -8,7 +8,7 @@ from sync import (
 STATUS_OPTIONS = [
     {"id": "n", "name": "Prochaine priorité"},
     {"id": "p", "name": "En cours"},
-    {"id": "r", "name": "À valider par Adama"},
+    {"id": "r", "name": "À valider"},
     {"id": "d", "name": "Fait"},
 ]
 IDS = {
